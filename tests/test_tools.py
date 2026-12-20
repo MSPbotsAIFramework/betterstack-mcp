@@ -1,4 +1,4 @@
-"""tools/list snapshot: exactly the 11 tools the design specifies, each with
+"""tools/list snapshot: exactly the 13 tools the design specifies, each with
 the expected required parameters (vendor-mcp-development SOP section 10 /
 section 13 -- this snapshot is the thing that goes red when a tool's public
 contract changes).
@@ -18,6 +18,8 @@ EXPECTED_TOOLS: dict[str, set[str]] = {
     "betterstack_resolve_incident": {"id"},
     "betterstack_list_oncall_schedules": set(),
     "betterstack_list_oncall_events": set(),
+    "betterstack_get_oncall_schedule": {"schedule_id"},
+    "betterstack_get_oncall_event": {"schedule_id", "event_id"},
 }
 
 

@@ -52,6 +52,24 @@ class BetterStackClient:
     async def __aexit__(self, *exc_info: object) -> None:
         await self.aclose()
 
+    async def oncall_detail(self, schedule_id: str, event_id: str | None = None):
+        """Use the pinned v7 paths on the same official host as this v2 connection."""
+        import re
+
+        base = self._http.base_url
+        if str(base) not in {
+            "https://uptime.betterstack.com/api/v2/",
+            "https://incidents.betterstack.com/api/v2/",
+        }:
+            raise ValueError("Unsupported connection")
+        parts = [schedule_id] if event_id is None else [schedule_id, event_id]
+        if not all(re.fullmatch(r"[1-9][0-9]{0,18}", part) for part in parts):
+            raise ValueError("Expected positive decimal IDs")
+        path = f"/api/v7/on-call-schedules/{schedule_id}"
+        if event_id is not None:
+            path += f"/events/{event_id}"
+        return await self.request("GET", str(base.copy_with(path=path)))
+
     async def request(
         self,
         method: str,
@@ -89,7 +107,7 @@ class BetterStackClient:
                     request_id, method, path, attempt, type(exc).__name__,
                 )
             else:
-                if response.status_code < 400:
+                if response.is_success:
                     duration_ms = (time.monotonic() - start) * 1000
                     logger.info(
                         "request_id=%s method=%s path=%s attempt=%s status=%s duration_ms=%.1f outcome=ok",
