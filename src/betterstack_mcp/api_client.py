@@ -107,7 +107,7 @@ class BetterStackClient:
                     request_id, method, path, attempt, type(exc).__name__,
                 )
             else:
-                if response.is_success:
+                if response.is_success or (path.startswith("/") and response.status_code < 400):
                     duration_ms = (time.monotonic() - start) * 1000
                     logger.info(
                         "request_id=%s method=%s path=%s attempt=%s status=%s duration_ms=%.1f outcome=ok",
