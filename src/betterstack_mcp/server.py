@@ -21,7 +21,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from betterstack_mcp.api_client import BetterStackClient
 from betterstack_mcp.config import settings
-from betterstack_mcp.tools import incidents, monitors, oncall
+from betterstack_mcp.tools import explicit, incidents, monitors, oncall
 
 logger = logging.getLogger("betterstack_mcp.server")
 
@@ -123,7 +123,7 @@ def build_mcp(check_grant=None) -> FastMCP:
 
 
 def build_app() -> Starlette:
-    mcp = build_mcp()
+    mcp = build_mcp(check_grant=explicit.opened)
 
     # DNS-rebinding protection must be off *before* the session manager is
     # built: the service sits behind an internal reverse proxy / gateway, not
