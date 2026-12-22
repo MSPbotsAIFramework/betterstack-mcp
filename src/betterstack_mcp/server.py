@@ -102,7 +102,7 @@ async def health(_: Request) -> Response:
     return JSONResponse({"status": "ok"})
 
 
-def build_mcp() -> FastMCP:
+def build_mcp(check_grant=None) -> FastMCP:
     mcp = FastMCP(
         name="betterstack-mcp",
         instructions=INSTRUCTIONS,
@@ -111,6 +111,14 @@ def build_mcp() -> FastMCP:
     monitors.register(mcp, get_client)
     incidents.register(mcp, get_client)
     oncall.register(mcp, get_client)
+
+    from betterstack_mcp.api_client import SpecClient
+    from betterstack_mcp.tools import generated
+
+    # Spec-generated tools: off by default. Without check_grant(tool_name) -> bool none is registered
+    # (single grant gate; every generated tool carries _meta.requiresExplicitGrant=true).
+    spec_client = SpecClient(get_client)
+    generated.register(mcp, lambda: spec_client, check_grant=check_grant)
     return mcp
 
 
