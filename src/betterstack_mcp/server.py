@@ -118,7 +118,9 @@ def build_mcp(check_grant=None) -> FastMCP:
     # Spec-generated tools: off by default. Without check_grant(tool_name) -> bool none is registered
     # (single grant gate; every generated tool carries _meta.requiresExplicitGrant=true).
     spec_client = SpecClient(get_client)
-    generated.register(mcp, lambda: spec_client, check_grant=check_grant)
+    from betterstack_mcp.tools.generated_notes import shape
+
+    generated.register(mcp, lambda: spec_client, check_grant=check_grant, shape=shape)
     return mcp
 
 

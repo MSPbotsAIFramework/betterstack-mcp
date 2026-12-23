@@ -98,9 +98,8 @@ async def test_generated_tools_registered_only_behind_grant():
     assert not any(o["name"] in names for o in OPS)
     assert "betterstack_list_monitors" in names
     gated = {t.name: t for t in await build_mcp(check_grant=lambda n: True).list_tools()}
-    served = [o for o in OPS if o["cls"] == "read"]
-    assert served and all(o["name"] in gated and gated[o["name"]].meta["requiresExplicitGrant"] is True for o in served)
-    assert not any(o["name"] in gated for o in OPS if o["cls"] != "read")  # only plain reads are registered
+    assert all(o["name"] in gated and gated[o["name"]].meta["requiresExplicitGrant"] is True for o in OPS)
+    assert {o["cls"] for o in OPS} == {"read", "restricted_read", "write", "high_risk"}
 
 
 @pytest.mark.asyncio
@@ -123,9 +122,9 @@ async def test_generated_write_end_to_end_confirm_and_envelope(monkeypatch):
         mcp = FastMCP("t")
         generated.register(mcp, lambda: SpecClient(get_client), check_grant=lambda n: True, served=("read", "restricted_read", "write", "high_risk"))
         name = next(o["name"] for o in OPS if o["method"] == "POST" and o["path"] == "/api/v8/incidents/{id}/resolve")
-        content, _ = await mcp.call_tool(name, {"id": "5", "confirm": True})
+        content, _ = await mcp.call_tool(name, {"id": "5"})
         err = json.loads(content[0].text)["error"]
-        assert err["code"] == "rate_limited" and err["retryable"] is False
+        assert err["code"] == "rate_limited" and err["retryable"] is True and "Nothing was changed" in err["message"]
         assert all(r.method == "POST" and r.url.path == "/api/v8/incidents/5/resolve" for r in seen)
     finally:
         _credentials.reset(tok)

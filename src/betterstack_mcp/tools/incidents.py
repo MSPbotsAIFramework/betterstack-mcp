@@ -10,7 +10,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
 from betterstack_mcp.api_client import BetterStackClient
-from betterstack_mcp.errors import BetterStackAPIError, error_from_api_exception
+from betterstack_mcp.errors import BetterStackAPIError, error_from_api_exception, error_from_write_exception, unconfirmed_write
 from betterstack_mcp.telemetry import logged_tool
 from betterstack_mcp.tools._pagination import (
     clamp_limit,
@@ -127,7 +127,9 @@ def register(mcp: FastMCP, client_factory: Callable[[], BetterStackClient]) -> N
             try:
                 body = await client.request("POST", f"/incidents/{id}/acknowledge")
             except BetterStackAPIError as exc:
-                return error_from_api_exception(exc)
+                return error_from_write_exception(exc)
+        if (unconfirmed := unconfirmed_write(body)) is not None:
+            return unconfirmed
         resource = (body or {}).get("data") or {}
         return json.dumps(flatten_resource(resource, _INCIDENT_FIELDS), separators=(",", ":"), ensure_ascii=False)
 
@@ -146,6 +148,8 @@ def register(mcp: FastMCP, client_factory: Callable[[], BetterStackClient]) -> N
             try:
                 body = await client.request("POST", f"/incidents/{id}/resolve")
             except BetterStackAPIError as exc:
-                return error_from_api_exception(exc)
+                return error_from_write_exception(exc)
+        if (unconfirmed := unconfirmed_write(body)) is not None:
+            return unconfirmed
         resource = (body or {}).get("data") or {}
         return json.dumps(flatten_resource(resource, _INCIDENT_FIELDS), separators=(",", ":"), ensure_ascii=False)

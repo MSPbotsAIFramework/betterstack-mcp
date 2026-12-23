@@ -9,6 +9,7 @@ between tenants (vendor-mcp-development SOP section 3.4 / section 5).
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from typing import Any
@@ -80,6 +81,7 @@ class BetterStackClient:
         headers: dict[str, str] | None = None,
         url: str | None = None,
         only_429: bool = False,
+        vendor_reason: bool = False,
     ) -> dict[str, Any] | None:
         """Issue one request with limited retry on 429/5xx, backoff + Retry-After.
 
@@ -95,6 +97,8 @@ class BetterStackClient:
         ``_safe_message`` for the one place an upstream body is touched.
         """
         request_id = current_request_id()
+        write = method.upper() not in ("GET", "HEAD")
+        only_429 = only_429 or write  # a change is never replayed after a timeout, network error or 5xx
         start = time.monotonic()
         attempt = 0
         last_exc: BetterStackAPIError | None = None
@@ -118,7 +122,7 @@ class BetterStackClient:
                     request_id, method, path, attempt, type(exc).__name__,
                 )
             else:
-                if response.is_success or (path.startswith("/") and response.status_code < 400):
+                if response.is_success:
                     duration_ms = (time.monotonic() - start) * 1000
                     logger.info(
                         "request_id=%s method=%s path=%s attempt=%s status=%s duration_ms=%.1f outcome=ok",
@@ -126,7 +130,12 @@ class BetterStackClient:
                     )
                     if response.status_code == 204 or not response.content:
                         return None
-                    return response.json()
+                    try:
+                        return response.json()
+                    except ValueError:
+                        if write:  # a change answered with something that is not JSON confirms nothing
+                            return {"raw_response": response.text[:200]}
+                        raise
                 retryable = {429} if only_429 else RETRYABLE_STATUS
                 if response.status_code not in retryable or attempt == MAX_RETRIES:
                     duration_ms = (time.monotonic() - start) * 1000
@@ -134,7 +143,7 @@ class BetterStackClient:
                         "request_id=%s method=%s path=%s attempt=%s status=%s duration_ms=%.1f outcome=error",
                         request_id, method, path, attempt, response.status_code, duration_ms,
                     )
-                    message = _safe_message(response)
+                    message = _safe_message(response, with_reason=write or vendor_reason)
                     raise BetterStackAPIError(message, status_code=response.status_code)
                 last_exc = BetterStackAPIError(_safe_message(response), status_code=response.status_code)
                 delay = _retry_delay(response, attempt)
@@ -170,9 +179,26 @@ def _retry_delay(response: httpx.Response | None, attempt: int) -> float:
     return min(backoff, MAX_BACKOFF_S)
 
 
-def _safe_message(response: httpx.Response) -> str:
-    """Build an error message that never echoes the full upstream body (SOP section 4.2)."""
-    return f"BetterStack API returned HTTP {response.status_code} for {response.request.method} {response.request.url.path}"
+def _reason(response: httpx.Response) -> str:
+    """The vendor's own short reason for a 4xx refusal (its `errors` / `error` / `message` field), else empty."""
+    if not 400 <= response.status_code < 500:
+        return ""
+    try:
+        body = response.json()
+    except ValueError:
+        return ""
+    found = body.get("errors", body.get("error", body.get("message"))) if isinstance(body, dict) else None
+    if found is None:
+        return ""
+    text = found if isinstance(found, str) else json.dumps(found, ensure_ascii=False, separators=(",", ":"))
+    return text[:300]
+
+
+def _safe_message(response: httpx.Response, with_reason: bool = False) -> str:
+    """Build an error message that never echoes the full upstream body (SOP section 4.2); 4xx may add the vendor's short reason."""
+    message = f"BetterStack API returned HTTP {response.status_code} for {response.request.method} {response.request.url.path}"
+    reason = _reason(response) if with_reason else ""
+    return f"{message}: {reason}" if reason else message
 
 
 TELEMETRY_MARK = "/@telemetry"
@@ -215,4 +241,5 @@ class SpecClient:
             return await client.request(
                 method, path, params=params, json_body=json_body, headers=safe or None, url=url,
                 only_429=(method != "GET" or side_effect),
+                vendor_reason=True,
             )
