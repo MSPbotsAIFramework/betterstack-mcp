@@ -144,3 +144,36 @@ async def test_descriptions_say_effect_and_untested():
     assert tools["betterstack_delete_monitor_7ceb38"].annotations.destructiveHint is True
     assert tools["betterstack_list_incident"].annotations.readOnlyHint is True
     assert "not yet tested" in tools["betterstack_list_incident"].description
+
+
+async def test_empty_200_to_a_change_is_unknown_but_204_is_done(credentials, betterstack_api):
+    mcp = _grant_mcp()
+    route = betterstack_api.patch(ORIGIN + "/api/v3/severities/1").mock(return_value=httpx.Response(200))
+    assert "may already" in _env(await call_tool(mcp, "betterstack_update_severity", {"id": "1", "body": {"name": "n"}}))["message"]
+    route.mock(return_value=httpx.Response(204))
+    assert "error" not in json.loads(await call_tool(mcp, "betterstack_update_severity", {"id": "1", "body": {"name": "n"}}))
+
+
+async def test_old_delete_empty_200_is_unknown(mcp, credentials, betterstack_api):
+    route = betterstack_api.delete(TEST_BASE_URL + "/monitors/1").mock(return_value=httpx.Response(200))
+    assert "may already" in _env(await call_tool(mcp, "betterstack_delete_monitor", {"id": "1"}))["message"]
+    route.mock(return_value=httpx.Response(204))
+    assert json.loads(await call_tool(mcp, "betterstack_delete_monitor", {"id": "1"}))["deleted"] is True
+
+
+async def test_more_secret_shaped_fields_are_withheld(credentials, betterstack_api):
+    body = {"data": {"id": "1", "attributes": {"key": "PDKEY", "name": "pd", "headers": [{"name": "X-Auth", "value": "Z"}],
+                                               "environment_variables": {"DB": "postgres://u:pw@h/db"}}}}
+    betterstack_api.get(ORIGIN + "/api/v3/outgoing-pagerduty-integrations/1").mock(return_value=httpx.Response(200, json=body))
+    text = await call_tool(_grant_mcp(), "betterstack_get_incidents_outgoing_pagerduty_integration", {"id": "1"})
+    assert "PDKEY" not in text and "X-Auth" not in text and "postgres" not in text and "pd" in text
+    upload = {"data": {"id": "1", "attributes": {"upload_url": "https://s3.example/signed?sig=abc", "curl": "curl signed"}}}
+    betterstack_api.post(ORIGIN + "/api/v3/file-uploads").mock(return_value=httpx.Response(200, json=upload))
+    text = await call_tool(_grant_mcp(), "betterstack_create_file_upload", {"body": {"filename": "a.png"}})
+    assert "signed" not in text
+
+
+async def test_batch_tools_describe_what_they_do():
+    tools = {t.name: t for t in await _grant_mcp().list_tools()}
+    assert "Deletes every record listed" in tools["betterstack_batch_delete_catalog_record"].description
+    assert "Replaces the whole set" in tools["betterstack_batch_replace_catalog_record"].description

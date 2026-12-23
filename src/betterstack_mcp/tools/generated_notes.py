@@ -11,7 +11,8 @@ PAGING_PARAMS = (("per_page", "page"),)
 # Credentials and free-form request content are never returned by the plain tools.
 DROP_FIELDS = (
     "auth_username", "auth_password", "request_headers", "request_body", "playwright_script", "password", "secret",
-    "token", "api_key", "access_token", "integration_key", "routing_key", "signing_key", "webhook_url",
+    "key", "keys", "environment_variables", "headers", "custom_webhook_template_attributes", "upload_url", "webhook",
+    "curl", "token", "api_key", "access_token", "integration_key", "routing_key", "signing_key", "webhook_url",
     "incoming_webhook_url", "ping_url", "push_url", "authorization", "bearer",
 )
 DROP_PATTERN = r"password|passwd|secret|token|api_?key|credential|private_?key|signing|^auth_|authorization"
@@ -24,7 +25,7 @@ SECRET_TOOLS = frozenset((
 ))
 
 # Records whose own `url` / `email` is the credential (heartbeat ping URL, webhook target and inbound address).
-_URL_IS_SECRET = re.compile(r"/(heartbeats|[a-z-]*-integrations)(/|$)")
+_URL_IS_SECRET = re.compile(r"/(heartbeats|[a-z-]*-integrations|file-uploads)(/|$)")
 _HIDDEN_ADDRESS = frozenset(("url", "email", "address", "inbound_email"))
 
 
@@ -57,7 +58,7 @@ _ACTIONS = {
 
 
 def _effect(op):
-    m, last, name = op["method"], op["path"].rstrip("/").rsplit("/", 1)[-1], op["name"]
+    m, last, name = op["method"], op["path"].rstrip("/").rsplit("/", 1)[-1], op["name"].removeprefix("betterstack_")
     if last in _ACTIONS:
         return _ACTIONS[last]
     if m == "DELETE":
@@ -71,6 +72,7 @@ def _effect(op):
     return _CREATE
 
 
+EMPTY_WRITE_UNKNOWN = True  # an empty 200 to a change confirms nothing (a real 204 is reported as {"no_content": true})
 EFFECTS = {o["name"]: _effect(o) for o in OPS if o["cls"] in ("write", "high_risk")}
 # actions that undo or remove something are marked destructive like PATCH/DELETE
 OVERWRITES = frozenset(n for n in EFFECTS if n.startswith(("betterstack_ungroup", "betterstack_escalate")))

@@ -202,6 +202,6 @@ def register(mcp: FastMCP, client_factory: Callable[[], BetterStackClient]) -> N
                 body = await client.request("DELETE", f"/monitors/{id}")
             except BetterStackAPIError as exc:
                 return error_from_write_exception(exc)
-        if isinstance(body, dict) and set(body) == {"raw_response"}:
+        if body is None or (isinstance(body, dict) and set(body) == {"raw_response"}):
             return unconfirmed_write(body)
         return json.dumps({"deleted": True, "id": id}, separators=(",", ":"), ensure_ascii=False)

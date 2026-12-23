@@ -128,6 +128,8 @@ class BetterStackClient:
                         "request_id=%s method=%s path=%s attempt=%s status=%s duration_ms=%.1f outcome=ok",
                         request_id, method, path, attempt, response.status_code, duration_ms,
                     )
+                    if write and response.status_code == 204:
+                        return {"no_content": True}  # a real 204 confirms a change; an empty 200 does not
                     if response.status_code == 204 or not response.content:
                         return None
                     try:
