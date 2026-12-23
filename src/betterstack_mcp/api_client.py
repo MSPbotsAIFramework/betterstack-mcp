@@ -76,7 +76,10 @@ class BetterStackClient:
         path: str,
         *,
         params: dict[str, Any] | None = None,
-        json_body: dict[str, Any] | None = None,
+        json_body: dict[str, Any] | list[Any] | None = None,
+        headers: dict[str, str] | None = None,
+        url: str | None = None,
+        only_429: bool = False,
     ) -> dict[str, Any] | None:
         """Issue one request with limited retry on 429/5xx, backoff + Retry-After.
 
@@ -84,6 +87,10 @@ class BetterStackClient:
         ``telemetry.current_request_id()``) with the path, outcome, status
         code (when there is one), and this call's running duration -- on
         the success path too, not just on warning/retry (SOP section 6).
+        ``only_429`` (spec-generated write tools): retry on 429 only and never after a
+        timeout/network error, so a write whose outcome is unknown is not replayed.
+        ``url`` is an absolute URL overriding base_url + path (the v3+ API paths live
+        beside, not under, the configured /api/v2 base).
         Never logs the request/response body or the credential header; see
         ``_safe_message`` for the one place an upstream body is touched.
         """
@@ -93,15 +100,19 @@ class BetterStackClient:
         last_exc: BetterStackAPIError | None = None
         while attempt <= MAX_RETRIES:
             try:
-                response = await self._http.request(method, path, params=params, json=json_body)
+                response = await self._http.request(method, url or path, params=params, json=json_body, headers=headers)
             except httpx.TimeoutException:
                 last_exc = BetterStackAPIError(f"Request to {path} timed out", status_code=None)
+                if only_429:
+                    raise last_exc
                 logger.warning(
                     "request_id=%s method=%s path=%s attempt=%s outcome=timeout",
                     request_id, method, path, attempt,
                 )
             except httpx.TransportError as exc:
                 last_exc = BetterStackAPIError(f"Network error calling {path}: {type(exc).__name__}", status_code=None)
+                if only_429:
+                    raise last_exc
                 logger.warning(
                     "request_id=%s method=%s path=%s attempt=%s outcome=network_error error=%s",
                     request_id, method, path, attempt, type(exc).__name__,
@@ -116,7 +127,8 @@ class BetterStackClient:
                     if response.status_code == 204 or not response.content:
                         return None
                     return response.json()
-                if response.status_code not in RETRYABLE_STATUS or attempt == MAX_RETRIES:
+                retryable = {429} if only_429 else RETRYABLE_STATUS
+                if response.status_code not in retryable or attempt == MAX_RETRIES:
                     duration_ms = (time.monotonic() - start) * 1000
                     logger.warning(
                         "request_id=%s method=%s path=%s attempt=%s status=%s duration_ms=%.1f outcome=error",
@@ -161,3 +173,46 @@ def _retry_delay(response: httpx.Response | None, attempt: int) -> float:
 def _safe_message(response: httpx.Response) -> str:
     """Build an error message that never echoes the full upstream body (SOP section 4.2)."""
     return f"BetterStack API returned HTTP {response.status_code} for {response.request.method} {response.request.url.path}"
+
+
+TELEMETRY_MARK = "/@telemetry"
+DEFAULT_TELEMETRY_ORIGIN = "https://telemetry.betterstack.com"
+_AUTH_HEADERS = frozenset({"authorization", "accept", "host", "content-length"})
+
+
+class SpecClient:
+    """Adapter the spec-generated tools (tools/generated.py) call: ``request(method, path, params=, json_body=)``.
+
+    Generated paths are the spec's full paths (``/api/v8/incidents``), so they are sent to the
+    origin of the configured base URL, not under its ``/api/v2`` suffix. Paths marked
+    ``/@telemetry`` belong to the Telemetry API (its own host). Credentials stay in
+    BetterStackClient (one client per call, closed afterwards). Writes retry on 429 only.
+    """
+
+    def __init__(self, client_factory, telemetry_origin: str = DEFAULT_TELEMETRY_ORIGIN) -> None:
+        self._factory = client_factory
+        self._telemetry_origin = telemetry_origin.rstrip("/")
+
+    async def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        json_body: Any = None,
+        headers: dict[str, str] | None = None,
+        side_effect: bool = False,
+    ) -> Any:
+        from urllib.parse import urlsplit
+
+        safe = {k: v for k, v in (headers or {}).items() if k.lower() not in _AUTH_HEADERS}
+        async with self._factory() as client:
+            if path.startswith(TELEMETRY_MARK + "/"):
+                url = self._telemetry_origin + path[len(TELEMETRY_MARK):]
+            else:
+                parts = urlsplit(str(client._http.base_url))
+                url = f"{parts.scheme}://{parts.netloc}{path}"
+            return await client.request(
+                method, path, params=params, json_body=json_body, headers=safe or None, url=url,
+                only_429=(method != "GET" or side_effect),
+            )
