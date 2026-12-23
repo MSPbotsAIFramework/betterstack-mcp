@@ -75,3 +75,30 @@ def error_from_api_exception(exc: BetterStackAPIError) -> str:
     """Build the error envelope for a caught BetterStackAPIError."""
     code = code_for_status(exc.status_code)
     return error_envelope(code, exc.message)
+
+
+WRITE_UNKNOWN = (
+    "Result unknown: the change may already have been carried out. "
+    "Check in BetterStack first; do not run it again before that."
+)
+WRITE_NOT_RUN = (
+    "Not carried out: BetterStack is rate limiting (HTTP 429). Nothing was changed. "
+    "Wait a moment, then it can be sent again."
+)
+
+
+def error_from_write_exception(exc: BetterStackAPIError) -> str:
+    """Error envelope for a change: 429 was not run, other 4xx is a refusal with the vendor's reason, anything else is unknown."""
+    st = exc.status_code
+    if st == 429:
+        return error_envelope("rate_limited", WRITE_NOT_RUN, retryable=True)
+    if st is not None and 400 <= st < 500 and st != 408:
+        return error_envelope(code_for_status(st), exc.message, retryable=False)
+    return error_envelope("upstream_error", WRITE_UNKNOWN, retryable=False)
+
+
+def unconfirmed_write(body: object, key: str = "data") -> str | None:
+    """Envelope when a successful-looking answer to a change confirms nothing (empty or not JSON), else None."""
+    if not isinstance(body, dict) or set(body) == {"raw_response"} or not body.get(key):  # {"no_content"} (a real 204) confirms nothing for these either
+        return error_envelope("upstream_error", WRITE_UNKNOWN, retryable=False)
+    return None
